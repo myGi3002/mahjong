@@ -2,6 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { StorageService } from '../services/StorageService';
+import LoadingScreen from '../components/common/LoadingScreen';
+import ErrorScreen from '../components/common/ErrorScreen';
 import styles from '../styles/pages/PlayerDetail.module.css';
 import type { Tournament } from '../types';
 
@@ -18,19 +20,26 @@ const PlayerDetail = () => {
     const { filename, playerId } = useParams<{ filename: string; playerId: string }>();
     const navigate = useNavigate();
     const [data, setData] = useState<Tournament | null>(null);
+    const [loading, setLoading] = useState<boolean>(true);
     const [editName, setEditName] = useState<string>('');
     const pid = parseInt(playerId!);
 
     useEffect(() => {
+        setLoading(true);
         const tData = StorageService.getTournament(filename!);
         if (tData) {
             setData(tData);
             const p = tData.players.find(p => p.id === pid);
             if (p) setEditName(p.name);
         }
+        setLoading(false);
     }, [filename, playerId]);
 
-    if (!data) return <div className="container">読み込み中...</div>;
+    if (loading) return <LoadingScreen />;
+    if (!data) return <ErrorScreen message="大会データが見つかりませんでした。" />;
+
+    const player = data.players.find(p => p.id === pid);
+    if (!player) return <ErrorScreen message="プレイヤーデータが見つかりませんでした。" />;
 
     const playerMap = Object.fromEntries(data.players.map(p => [p.id, p]));
 

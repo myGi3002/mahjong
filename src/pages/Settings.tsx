@@ -3,12 +3,14 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { StorageService } from '../services/StorageService';
 import FloatingLabelSelect from '../components/FloatingLabelSelect';
+import LoadingScreen from '../components/common/LoadingScreen';
 import styles from '../styles/pages/Settings.module.css';
 import type { TournamentSettings } from '../types';
 
 const Settings = () => {
     const { filename } = useParams<{ filename: string }>();
     const navigate = useNavigate();
+    const [loading, setLoading] = useState<boolean>(true);
     const [settings, setSettings] = useState<TournamentSettings>({
         uma_type: '10-30',
         start_pts: 250,
@@ -21,8 +23,10 @@ const Settings = () => {
     });
 
     useEffect(() => {
+        setLoading(true);
         const tData = StorageService.getTournament(filename!);
         if (tData) setSettings(tData.tournament_info.settings);
+        setLoading(false);
     }, [filename]);
 
     const handleSave = () => {
@@ -36,6 +40,8 @@ const Settings = () => {
         newShizumi[count][rankIdx] = Number(val);
         setSettings({ ...settings, shizumi_uma: newShizumi });
     };
+
+    if (loading) return <LoadingScreen />;
 
     return (
         <div>

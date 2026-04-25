@@ -2,6 +2,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { StorageService } from '../services/StorageService';
+import LoadingScreen from '../components/common/LoadingScreen';
+import ErrorScreen from '../components/common/ErrorScreen';
 import styles from '../styles/pages/ScoreInput.module.css';
 import type { Tournament } from '../types';
 
@@ -13,22 +15,29 @@ const ScoreInput = () => {
     }>();
     const navigate = useNavigate();
     const [data, setData] = useState<Tournament | null>(null);
+    const [loading, setLoading] = useState<boolean>(true);
     const [scores, setScores] = useState<(number | string)[]>(['', '', '', '']);
     const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
     useEffect(() => {
+        setLoading(true);
         const tData = StorageService.getTournament(filename!);
         setData(tData);
-        if (!tData) return;
-        const table = tData.rounds[Number(roundNum) - 1].tables.find(t => t.table_id === Number(tableId));
-        if (table?.is_recorded) setScores(table.scores.map(s => s / 100));
+        if (tData) {
+            const table = tData.rounds[Number(roundNum) - 1]?.tables.find(
+                t => t.table_id === Number(tableId)
+            );
+            if (table?.is_recorded) setScores(table.scores.map(s => s / 100));
+        }
+        setLoading(false);
     }, [filename, roundNum, tableId]);
 
-    if (!data) return <div>読み込み中...</div>;
+    if (loading) return <LoadingScreen />;
+    if (!data) return <ErrorScreen message="大会データが見つかりませんでした。" />;
 
     const round = data.rounds[Number(roundNum) - 1];
-    const table = round.tables.find(t => t.table_id === Number(tableId));
-    if (!table) return <div>卓データが見つかりません</div>;
+    const table = round?.tables.find(t => t.table_id === Number(tableId));
+    if (!table) return <ErrorScreen message="卓データが見つかりませんでした。" />;
 
     const playerIds = table.player_ids;
     const playerMap = Object.fromEntries(data.players.map(p => [p.id, p]));
@@ -79,7 +88,7 @@ const ScoreInput = () => {
         inputRefs.current[i]?.focus();
     };
 
-    const currentTotal = scores.reduce((a:number, b) => a + (Number(b) || 0), 0);
+    const currentTotal = scores.reduce((a, b) => a + (Number(b) || 0), 0);
 
     return (
         <div>

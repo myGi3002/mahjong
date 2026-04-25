@@ -2,6 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { StorageService } from '../services/StorageService';
+import LoadingScreen from '../components/common/LoadingScreen';
+import ErrorScreen from '../components/common/ErrorScreen';
 import styles from '../styles/pages/RoundTables.module.css';
 import type { Tournament } from '../types';
 
@@ -9,24 +11,23 @@ const RoundTables = () => {
     const { filename, roundNum } = useParams<{ filename: string; roundNum: string }>();
     const navigate = useNavigate();
     const [data, setData] = useState<Tournament | null>(null);
+    const [loading, setLoading] = useState<boolean>(true);
 
     const rNum = parseInt(roundNum!);
     const rIdx = rNum - 1;
 
     useEffect(() => {
+        setLoading(true);
         const tournamentData = StorageService.getTournament(filename!);
         setData(tournamentData);
+        setLoading(false);
     }, [filename, roundNum]);
 
-    if (!data) return <div className="container">読み込み中...</div>;
+    if (loading) return <LoadingScreen />;
+    if (!data) return <ErrorScreen message="大会データが見つかりませんでした。" />;
 
     if (!data.rounds[rIdx]) {
-        return (
-            <div className="container">
-                <p>第 {rNum} 回戦のデータが見つかりません。</p>
-                <Link to={`/t/${filename}/dashboard`} className="btn-secondary">TOPに戻る</Link>
-            </div>
-        );
+        return <ErrorScreen message={`第 ${rNum} 回戦のデータが見つかりません。`} />;
     }
 
     const round = data.rounds[rIdx];

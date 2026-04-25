@@ -7,6 +7,31 @@ import type { Tournament, TournamentMode, TournamentSettings, MaxGames, Round, T
 
 const PREFIX = 'mah_tournament_';
 
+// =============================================================================
+// バリデーション関数
+// =============================================================================
+
+/**
+ * データが Tournament の最低限の形を満たしているか検証する。
+ * TypeScriptの型ガード（Type Guard）として機能する。
+ *
+ * `data is Tournament` という戻り値の型は「この関数が true を返したとき、
+ * dataはTournament型として扱ってよい」という意味。
+ */
+const isValidTournament = (data: unknown): data is Tournament => {
+    if (typeof data !== 'object' || data === null) return false;
+    const d = data as Record<string, unknown>;
+    return (
+        typeof d.tournament_info === 'object' && d.tournament_info !== null &&
+        Array.isArray(d.players) &&
+        Array.isArray(d.rounds)
+    );
+};
+
+// =============================================================================
+// StorageService
+// =============================================================================
+
 export const StorageService = {
 
     /**
@@ -19,12 +44,24 @@ export const StorageService = {
 
     /**
      * 指定した大会データを取得する。
-     * 存在しない場合は null を返す。
+     * - 存在しない場合は null を返す。
+     * - JSONが壊れている場合は null を返す（クラッシュしない）。
+     * - データの形が不正な場合は null を返す。
      */
     getTournament: (name: string): Tournament | null => {
         const raw = localStorage.getItem(PREFIX + name);
         if (!raw) return null;
-        return JSON.parse(raw) as Tournament;
+        try {
+            const parsed: unknown = JSON.parse(raw);
+            if (!isValidTournament(parsed)) {
+                console.warn(`[StorageService] 大会「${name}」のデータ形式が不正です。`);
+                return null;
+            }
+            return parsed;
+        } catch (e) {
+            console.error(`[StorageService] 大会「${name}」のJSONパースに失敗しました。`, e);
+            return null;
+        }
     },
 
     /**
@@ -32,9 +69,14 @@ export const StorageService = {
      * 保存前に runRecalculation() を通してスコアを最新化する。
      */
     saveTournament: (name: string, data: Tournament): Tournament => {
-        const updated = runRecalculation(data);
-        localStorage.setItem(PREFIX + name, JSON.stringify(updated));
-        return updated;
+        try {
+            const updated = runRecalculation(data);
+            localStorage.setItem(PREFIX + name, JSON.stringify(updated));
+            return updated;
+        } catch (e) {
+            console.error(`[StorageService] 大会「${name}」の保存に失敗しました。`, e);
+            return data;
+        }
     },
 
     /**

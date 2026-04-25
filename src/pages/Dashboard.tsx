@@ -5,20 +5,21 @@ import { StorageService } from '../services/StorageService';
 import RoundProgressGrid from '../components/dashboard/RoundProgressGrid';
 import PlayerRegisterForm from '../components/dashboard/PlayerRegisterForm';
 import RankingTable from '../components/dashboard/RankingTable';
+import LoadingScreen from '../components/common/LoadingScreen';
+import ErrorScreen from '../components/common/ErrorScreen';
 import type { Tournament } from '../types';
 
-/**
- * 大会ダッシュボード。
- * データ取得・更新のロジックを担当し、表示は各コンポーネントに委譲する。
- */
 const Dashboard = () => {
     const { filename } = useParams<{ filename: string }>();
     const navigate = useNavigate();
     const [data, setData] = useState<Tournament | null>(null);
+    const [loading, setLoading] = useState<boolean>(true);
 
     useEffect(() => {
-        setData(null);
-        setData(StorageService.getTournament(filename!));
+        setLoading(true);
+        const tournament = StorageService.getTournament(filename!);
+        setData(tournament);
+        setLoading(false);
     }, [filename]);
 
     const handleRegister = (playerName: string) => {
@@ -36,7 +37,8 @@ const Dashboard = () => {
         setData({ ...updated });
     };
 
-    if (!data) return <div className="container"><h3>読み込み中...</h3></div>;
+    if (loading) return <LoadingScreen />;
+    if (!data) return <ErrorScreen message="大会データが見つかりませんでした。" />;
 
     const { tournament_info, players, rounds } = data;
     const roundCount = rounds.length;

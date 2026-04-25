@@ -5,6 +5,7 @@ import { StorageService } from '../services/StorageService';
 import { generateOptimizedMultiRounds } from '../logic/matching';
 import html2canvas from 'html2canvas';
 import AlertCard from '../components/common/AlertCard';
+import LoadingScreen from '../components/common/LoadingScreen';
 import styles from '../styles/pages/RoundPrepare.module.css';
 import type { Tournament, Round, Player } from '../types';
 
@@ -87,7 +88,7 @@ const RoundPrepare = () => {
         return warnings;
     };
 
-    if (!tournament) return <div className="container">読み込み中...</div>;
+    if (!tournament) return <LoadingScreen />;
 
     const playerMap = Object.fromEntries(tournament.players.map((p: Player) => [p.id, p]));
     const isStarted = tournament.rounds.length > 0;
