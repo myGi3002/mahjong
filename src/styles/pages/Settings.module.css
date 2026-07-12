@@ -13,6 +13,14 @@
     padding-top: 10px;
 }
 
+/* --- 編集用PIN表示（ロック解除済みの端末にのみ表示） --- */
+.pinHint {
+    text-align: center;
+    color: var(--text-placeholder);
+    font-size: 0.8em;
+    margin-top: 20px;
+}
+
 /* --- 沈みウマ設定 --- */
 .shizumiContainer {
     margin: 30px 0;

@@ -1,5 +1,4 @@
 // src/components/common/AlertCard.tsx
-import React from 'react';
 import styles from '../../styles/components/common/AlertCard.module.css';
 
 /** AlertCard のprops */

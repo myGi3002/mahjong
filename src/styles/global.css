@@ -143,6 +143,7 @@ body {
     border-radius: 8px;
     cursor: pointer;
     box-sizing: border-box;
+    white-space: nowrap;
     transition: background 0.2s, transform 0.1s;
 }
 .btn-primary:hover    { background: var(--primary-dark); }
@@ -160,6 +161,7 @@ body {
     cursor: pointer;
     text-align: center;
     text-decoration: none;
+    white-space: nowrap;
 }
 
 .btn-outline {
@@ -173,6 +175,7 @@ body {
     border-radius: 8px;
     cursor: pointer;
     box-sizing: border-box;
+    white-space: nowrap;
 }
 
 
@@ -210,6 +213,8 @@ input[type="number"] {
 .inline-form .add-btn {
     width: auto;
     padding: 0 25px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 

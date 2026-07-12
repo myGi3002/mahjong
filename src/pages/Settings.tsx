@@ -1,7 +1,11 @@
 // src/pages/Settings.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { StorageService } from '../services/StorageService';
+import { useTournament } from '../hooks/useTournament';
+import { usePinGuard } from '../hooks/usePinGuard';
+import { getStoredPin } from '../utils/pinLock';
+import PinLockModal from '../components/common/PinLockModal';
 import FloatingLabelSelect from '../components/FloatingLabelSelect';
 import LoadingScreen from '../components/common/LoadingScreen';
 import styles from '../styles/pages/Settings.module.css';
@@ -10,7 +14,8 @@ import type { TournamentSettings } from '../types';
 const Settings = () => {
     const { filename } = useParams<{ filename: string }>();
     const navigate = useNavigate();
-    const [loading, setLoading] = useState<boolean>(true);
+    const { tournament, loading } = useTournament(filename);
+    const { isUnlocked, attemptUnlock } = usePinGuard(tournament, filename);
     const [settings, setSettings] = useState<TournamentSettings>({
         uma_type: '10-30',
         start_pts: 250,
@@ -22,16 +27,23 @@ const Settings = () => {
         },
     });
 
-    useEffect(() => {
-        setLoading(true);
-        const tData = StorageService.getTournament(filename!);
-        if (tData) setSettings(tData.tournament_info.settings);
-        setLoading(false);
-    }, [filename]);
+    // 設定フォームは、大会データを最初に読み込んだときだけセットする
+    const seededRef = useRef(false);
 
-    const handleSave = () => {
-        StorageService.updateSettings(filename!, settings);
-        navigate(`/t/${filename}/dashboard`);
+    useEffect(() => {
+        if (!tournament || seededRef.current) return;
+        seededRef.current = true;
+        setSettings(tournament.tournament_info.settings);
+    }, [tournament]);
+
+    const handleSave = async () => {
+        try {
+            await StorageService.updateSettings(filename!, settings);
+            navigate(`/t/${filename}/dashboard`);
+        } catch (err) {
+            console.error(err);
+            alert('保存に失敗しました。');
+        }
     };
 
     const handleShizumiChange = (count: string, rankIdx: number, val: string) => {
@@ -41,7 +53,15 @@ const Settings = () => {
         setSettings({ ...settings, shizumi_uma: newShizumi });
     };
 
-    if (loading) return <LoadingScreen />;
+    if (loading || !tournament) return <LoadingScreen />;
+
+    if (!isUnlocked) {
+        return <PinLockModal variant="fullpage" onSubmit={attemptUnlock} />;
+    }
+
+    // PIN表示は、ページのロック解除状態とは独立して「この端末が過去に正しいPINを
+    // 入力したことがあるか」だけで判定する（大会終了後もこの条件は変わらない）
+    const storedPin = filename ? getStoredPin(filename) : null;
 
     return (
         <div>
@@ -122,6 +142,10 @@ const Settings = () => {
                         設定を保存して再計算
                     </button>
                 </div>
+
+                {storedPin && (
+                    <p className={styles.pinHint}>編集用PIN: {storedPin}</p>
+                )}
             </div>
         </div>
     );

@@ -11,7 +11,7 @@ const ErrorScreen = ({ message = 'データが見つかりませんでした。'
         <div className="error-screen">
             <h2>エラーが発生しました</h2>
             <p>{message}</p>
-            <Link to="/" className="btn-secondary">トップに戻る</Link>
+            <Link to="/" className="btn-secondary">ホームに戻る</Link>
         </div>
     );
 };
