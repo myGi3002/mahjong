@@ -1,6 +1,6 @@
 // src/components/dashboard/RoundProgressGrid.tsx
-// import React from 'react';
-import { Link } from 'react-router-dom';
+import type { MouseEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import styles from '../../styles/components/dashboard/RoundProgressGrid.module.css';
 import type { Round } from '../../types';
 
@@ -12,9 +12,11 @@ interface RoundProgressGridProps {
 
 /**
  * ダッシュボードの対局進行状況グリッド。
- * 各回戦の卓ボタンを横スクロールで表示する。
+ * 各回戦ブロック全体（個別の卓ボタンを除く）をタップすると回戦の卓一覧画面へ遷移する。
  */
 const RoundProgressGrid = ({ rounds, filename }: RoundProgressGridProps) => {
+    const navigate = useNavigate();
+
     return (
         <div className={styles.grid}>
             {rounds.map(round => {
@@ -23,20 +25,19 @@ const RoundProgressGrid = ({ rounds, filename }: RoundProgressGridProps) => {
                     <div
                         key={round.round_number}
                         className={`${styles.roundBlock} ${isRoundFinished ? styles.roundBlockFinished : ''}`}
+                        onClick={() => navigate(`/t/${filename}/round/${round.round_number}`)}
                     >
-                        <Link
-                            to={`/t/${filename}/round/${round.round_number}`}
-                            className={`${styles.roundLinkTitle} ${isRoundFinished ? styles.roundLinkTitleFinished : ''}`}
-                        >
-                            第 {round.round_number} 回戦
+                        <p className={`${styles.roundLinkTitle} ${isRoundFinished ? styles.roundLinkTitleFinished : ''}`}>
+                            {round.round_number}回戦
                             {isRoundFinished && <span className={styles.finishedMark}> ✅</span>}
-                        </Link>
+                        </p>
                         <div className={styles.tableBtns}>
                             {round.tables.map(table => (
                                 <Link
                                     key={table.table_id}
                                     to={`/t/${filename}/round/${round.round_number}/table/${table.table_id}`}
                                     className={`${styles.tableBtn} ${table.is_recorded ? styles.tableBtnRecorded : ''}`}
+                                    onClick={(e: MouseEvent) => e.stopPropagation()}
                                 >
                                     {table.table_id}卓 {table.is_recorded ? '✅' : '📝'}
                                 </Link>

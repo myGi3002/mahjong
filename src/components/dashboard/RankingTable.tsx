@@ -1,5 +1,4 @@
 // src/components/dashboard/RankingTable.tsx
-// import React from 'react';
 import { Link } from 'react-router-dom';
 import styles from '../../styles/components/dashboard/RankingTable.module.css';
 import type { Player, Round, TournamentMode } from '../../types';
@@ -12,12 +11,16 @@ interface RankingTableProps {
     filename: string;
     onToggleTeam: (playerId: number) => void;
     onShuffle: () => void;
+    /** trueの場合、得点・局数列を表示しない（大会開始前など、値が意味を持たない場合） */
+    hideScores?: boolean;
+    /** 渡された場合、各行に削除ボタンを表示する */
+    onDeletePlayer?: (playerId: number, playerName: string) => void;
 }
 
 /**
  * ランキングテーブル。紅白戦UIも含む。
  */
-const RankingTable = ({ players, rounds, mode, filename, onToggleTeam, onShuffle }: RankingTableProps) => {
+const RankingTable = ({ players, rounds, mode, filename, onToggleTeam, onShuffle, hideScores, onDeletePlayer }: RankingTableProps) => {
 
     // プレイヤーごとの消化局数を計算
     const getPlayerGameStats = (playerId: number): { completed: number; total: number } => {
@@ -60,16 +63,18 @@ const RankingTable = ({ players, rounds, mode, filename, onToggleTeam, onShuffle
             )}
 
             {/* ランキング表 */}
-            <table className={styles.rankingTable}>
-                <thead>
-                    <tr>
-                        <th>位</th>
-                        <th>名前</th>
-                        <th>得点</th>
-                        <th>局数</th>
-                        {mode === 'kouhaku' && <th>組</th>}
-                    </tr>
-                </thead>
+            <table className={`${styles.rankingTable} ${hideScores ? styles.rankingTableCompact : ''}`}>
+                {!hideScores && (
+                    <thead>
+                        <tr>
+                            <th>位</th>
+                            <th>名前</th>
+                            <th>得点</th>
+                            <th>局数</th>
+                            {mode === 'kouhaku' && <th>組</th>}
+                        </tr>
+                    </thead>
+                )}
                 <tbody>
                     {sortedPlayers.map((p, i) => {
                         const stats = getPlayerGameStats(p.id);
@@ -81,8 +86,12 @@ const RankingTable = ({ players, rounds, mode, filename, onToggleTeam, onShuffle
                                         {p.name}
                                     </Link>
                                 </td>
-                                <td>{(p.total_score ?? 0).toFixed(1)}</td>
-                                <td>{stats.completed} / {stats.total}</td>
+                                {!hideScores && (
+                                    <>
+                                        <td>{(p.total_score ?? 0).toFixed(1)}</td>
+                                        <td>{stats.completed} / {stats.total}</td>
+                                    </>
+                                )}
                                 {mode === 'kouhaku' && (
                                     <td>
                                         <button
@@ -90,6 +99,16 @@ const RankingTable = ({ players, rounds, mode, filename, onToggleTeam, onShuffle
                                             onClick={() => onToggleTeam(p.id)}
                                         >
                                             {p.team === 'red' ? '紅' : '白'}
+                                        </button>
+                                    </td>
+                                )}
+                                {onDeletePlayer && (
+                                    <td>
+                                        <button
+                                            className={styles.btnDeletePlayer}
+                                            onClick={() => onDeletePlayer(p.id, p.name)}
+                                        >
+                                            削除
                                         </button>
                                     </td>
                                 )}

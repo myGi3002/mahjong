@@ -1,32 +1,23 @@
 // src/pages/RoundTables.tsx
-import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { StorageService } from '../services/StorageService';
+import { useTournament } from '../hooks/useTournament';
+import LoadingScreen from '../components/common/LoadingScreen';
+import ErrorScreen from '../components/common/ErrorScreen';
 import styles from '../styles/pages/RoundTables.module.css';
-import type { Tournament } from '../types';
 
 const RoundTables = () => {
     const { filename, roundNum } = useParams<{ filename: string; roundNum: string }>();
     const navigate = useNavigate();
-    const [data, setData] = useState<Tournament | null>(null);
+    const { tournament: data, loading } = useTournament(filename);
 
     const rNum = parseInt(roundNum!);
     const rIdx = rNum - 1;
 
-    useEffect(() => {
-        const tournamentData = StorageService.getTournament(filename!);
-        setData(tournamentData);
-    }, [filename, roundNum]);
-
-    if (!data) return <div className="container">読み込み中...</div>;
+    if (loading) return <LoadingScreen />;
+    if (!data) return <ErrorScreen message="大会データが見つかりませんでした。" />;
 
     if (!data.rounds[rIdx]) {
-        return (
-            <div className="container">
-                <p>第 {rNum} 回戦のデータが見つかりません。</p>
-                <Link to={`/t/${filename}/dashboard`} className="btn-secondary">TOPに戻る</Link>
-            </div>
-        );
+        return <ErrorScreen message={`${rNum} 回戦のデータが見つかりません。`} />;
     }
 
     const round = data.rounds[rIdx];
@@ -54,7 +45,7 @@ const RoundTables = () => {
                     disabled={rNum <= 1}
                     className={styles.navArrow}
                 >◀</button>
-                <h1 className={styles.roundTitle}>第 {rNum} 回戦</h1>
+                <h1 className={styles.roundTitle}>{rNum} 回戦</h1>
                 <button
                     onClick={() => navigate(`/t/${filename}/round/${rNum + 1}`)}
                     disabled={rNum >= data.rounds.length}
@@ -74,7 +65,7 @@ const RoundTables = () => {
                     >
                         <div className={`${styles.tableCard} ${table.is_recorded ? styles.tableCardRecorded : ''}`}>
                             <div className={styles.tableHeader}>
-                                第 {table.table_id} 卓 {table.is_recorded && '✅'}
+                                {table.table_id}卓 {table.is_recorded && '✅'}
                             </div>
                             <div className={styles.seatList}>
                                 {table.player_ids.map((pid, i) => (
@@ -94,14 +85,7 @@ const RoundTables = () => {
 
             {/* フッター */}
             <div className="footer-controls">
-                <Link
-                    to={`/t/${filename}/round/prepare`}
-                    className="btn-outline"
-                    style={{ textAlign: 'center', textDecoration: 'none', marginBottom: '10px' }}
-                >
-                    卓組みを見る
-                </Link>
-                <Link to={`/t/${filename}/dashboard`} className="btn-secondary">TOPに戻る</Link>
+                <Link to={`/t/${filename}/dashboard`} className="btn-secondary">ダッシュボードに戻る</Link>
             </div>
         </div>
     );

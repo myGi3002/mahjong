@@ -143,6 +143,7 @@ body {
     border-radius: 8px;
     cursor: pointer;
     box-sizing: border-box;
+    white-space: nowrap;
     transition: background 0.2s, transform 0.1s;
 }
 .btn-primary:hover    { background: var(--primary-dark); }
@@ -160,6 +161,7 @@ body {
     cursor: pointer;
     text-align: center;
     text-decoration: none;
+    white-space: nowrap;
 }
 
 .btn-outline {
@@ -173,6 +175,7 @@ body {
     border-radius: 8px;
     cursor: pointer;
     box-sizing: border-box;
+    white-space: nowrap;
 }
 
 
@@ -210,6 +213,8 @@ input[type="number"] {
 .inline-form .add-btn {
     width: auto;
     padding: 0 25px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 
@@ -228,4 +233,38 @@ input[type="number"] {
     display: flex;
     gap: 10px;
     justify-content: center;
+}
+
+/* ==========================================================================
+   ローディング・エラー画面
+========================================================================== */
+
+.loading-screen {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 50vh;
+    color: var(--text-muted);
+    font-size: 1.1em;
+}
+
+.error-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 50vh;
+    gap: 15px;
+    text-align: center;
+    padding: 20px;
+}
+
+.error-screen h2 {
+    color: var(--danger-text);
+    margin: 0;
+}
+
+.error-screen p {
+    color: var(--text-muted);
+    margin: 0;
 }

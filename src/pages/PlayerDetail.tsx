@@ -1,9 +1,13 @@
 // src/pages/PlayerDetail.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { StorageService } from '../services/StorageService';
+import { useTournament } from '../hooks/useTournament';
+import { usePinGuard } from '../hooks/usePinGuard';
+import PinLockModal from '../components/common/PinLockModal';
+import LoadingScreen from '../components/common/LoadingScreen';
+import ErrorScreen from '../components/common/ErrorScreen';
 import styles from '../styles/pages/PlayerDetail.module.css';
-import type { Tournament } from '../types';
 
 /** 対戦履歴の1件分 */
 interface HistoryEntry {
@@ -17,20 +21,28 @@ interface HistoryEntry {
 const PlayerDetail = () => {
     const { filename, playerId } = useParams<{ filename: string; playerId: string }>();
     const navigate = useNavigate();
-    const [data, setData] = useState<Tournament | null>(null);
+    const { tournament: data, loading } = useTournament(filename);
+    const { isUnlocked, showModal, requestUnlock, attemptUnlock, closeModal } = usePinGuard(data, filename);
     const [editName, setEditName] = useState<string>('');
     const pid = parseInt(playerId!);
 
-    useEffect(() => {
-        const tData = StorageService.getTournament(filename!);
-        if (tData) {
-            setData(tData);
-            const p = tData.players.find(p => p.id === pid);
-            if (p) setEditName(p.name);
-        }
-    }, [filename, playerId]);
+    // 名前編集欄は、このプレイヤーのデータを最初に読み込んだときだけセットする
+    const seededPidRef = useRef<number | null>(null);
 
-    if (!data) return <div className="container">読み込み中...</div>;
+    useEffect(() => {
+        if (!data || seededPidRef.current === pid) return;
+        const p = data.players.find(p => p.id === pid);
+        if (p) {
+            seededPidRef.current = pid;
+            setEditName(p.name);
+        }
+    }, [data, pid]);
+
+    if (loading) return <LoadingScreen />;
+    if (!data) return <ErrorScreen message="大会データが見つかりませんでした。" />;
+
+    const player = data.players.find(p => p.id === pid);
+    if (!player) return <ErrorScreen message="プレイヤーデータが見つかりませんでした。" />;
 
     const playerMap = Object.fromEntries(data.players.map(p => [p.id, p]));
 
@@ -56,10 +68,23 @@ const PlayerDetail = () => {
         });
     });
 
-    const handleUpdateName = () => {
-        StorageService.updatePlayerName(filename!, pid, editName);
-        alert('名前を更新しました');
-        navigate(`/t/${filename}/dashboard`);
+    const handleUpdateName = async () => {
+        try {
+            await StorageService.updatePlayerName(filename!, pid, editName);
+            alert('名前を更新しました');
+            navigate(`/t/${filename}/dashboard`);
+        } catch (err) {
+            console.error(err);
+            alert('更新に失敗しました。');
+        }
+    };
+
+    const handleUpdateClick = () => {
+        if (isUnlocked) {
+            handleUpdateName();
+        } else {
+            requestUnlock();
+        }
     };
 
     return (
@@ -75,7 +100,7 @@ const PlayerDetail = () => {
                         value={editName}
                         onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditName(e.target.value)}
                     />
-                    <button onClick={handleUpdateName} className="btn-primary add-btn">更新</button>
+                    <button onClick={handleUpdateClick} className="btn-primary add-btn">更新</button>
                 </div>
             </div>
 
@@ -131,8 +156,17 @@ const PlayerDetail = () => {
             </div>
 
             <div className="footer-controls">
-                <Link to={`/t/${filename}/dashboard`} className="btn-secondary">戻る</Link>
+                <Link to={`/t/${filename}/dashboard`} className="btn-secondary">ダッシュボードに戻る</Link>
             </div>
+
+            {showModal && (
+                <PinLockModal
+                    variant="inline"
+                    onSubmit={attemptUnlock}
+                    onSuccess={handleUpdateName}
+                    onCancel={closeModal}
+                />
+            )}
         </div>
     );
 };

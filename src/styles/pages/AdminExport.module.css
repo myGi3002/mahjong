@@ -1,0 +1,10 @@
+/* AdminExport.module.css */
+.page {
+    /* ページ全体のラッパー */
+}
+
+.exportButtonRow {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}

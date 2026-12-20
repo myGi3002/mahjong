@@ -4,43 +4,6 @@
     padding-bottom: 100px;
 }
 
-/* --- 設定セクション --- */
-.configSection {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    padding: 20px;
-}
-
-.configRow {
-    display: flex;
-    gap: 10px;
-    align-items: stretch;
-    width: 100%;
-}
-
-.configRow input {
-    flex: 1;
-    height: 45px;
-}
-
-.btnReconfig {
-    flex: 0 0 auto;
-    width: 100px;
-    height: 45px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: white;
-    color: var(--primary);
-    border: 2px solid var(--primary);
-    border-radius: 8px;
-    font-weight: bold;
-    cursor: pointer;
-    box-sizing: border-box;
-}
-
 /* --- 警告カード --- */
 .alertCard {
     border: 2px solid var(--danger);
@@ -85,6 +48,81 @@
     font-size: 1.2em;
     border-bottom: 1px solid #eee;
     padding-bottom: 10px;
+}
+
+/* --- ラウンドタブ --- */
+.selectorTabs {
+    display: flex;
+    overflow-x: auto;
+    gap: 8px;
+    margin-bottom: 20px;
+    padding-bottom: 5px;
+}
+
+.tabBtn {
+    padding: 8px 16px;
+    border-radius: 20px;
+    border: 1px solid #ddd;
+    background: white;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.tabBtnActive {
+    background: var(--primary);
+    color: white;
+    border-color: var(--primary);
+    font-weight: bold;
+}
+
+.tabBtnComplete {
+    border-color: var(--success);
+    background: var(--success-light);
+    color: var(--success-text);
+}
+
+.tabBtnComplete.tabBtnActive {
+    background: var(--success);
+    color: white;
+}
+
+/* --- 未配置・抜け番プール --- */
+.poolRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 15px;
+}
+
+.playerChip {
+    padding: 6px 14px;
+    border-radius: 20px;
+    border: 1px solid var(--border-light);
+    background: var(--surface-muted);
+    cursor: pointer;
+    font-size: 0.95em;
+    white-space: nowrap;
+}
+
+.playerChipSelected {
+    background: var(--primary-light);
+    border-color: var(--primary);
+    color: var(--primary);
+    font-weight: bold;
+}
+
+/* --- タップ可能な座席 --- */
+.seatRowTappable {
+    cursor: pointer;
+}
+
+.seatRowEmpty {
+    border: 1px dashed var(--border-light);
+    color: var(--text-placeholder);
+}
+
+.seatRowEmpty .miniName {
+    color: var(--text-placeholder);
 }
 
 .previewTablesGrid {
