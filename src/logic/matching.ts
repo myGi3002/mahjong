@@ -3,6 +3,7 @@
 //
 // 方針
 //  1. 抜け番を先に確定する（円環スライディングウィンドウ。全員がちょうど targetGames 回打つ）
+//     回戦ごとの卓数は「均等」と「前詰め」の2通りを試し、重複が少ない方を採用する
 //  2. 「誰と誰が同卓するか」だけを焼きなまし法＋差分計算で最適化する（座席は考えない）
 //  3. 卓組みが決まった後、座席（東南西北）を二部グラフの辺彩色で厳密に割り当てる
 //     → 4回戦なら全員が東南西北をちょうど1回ずつ経験する（König の定理により常に解が存在）
@@ -93,38 +94,59 @@ const meetCost = (m: number): number => (m * (m - 1)) / 2;
 // =============================================================================
 
 /**
- * 各回戦の参加者（プレイヤーの index）を決める。
+ * 各回戦の卓数の配分の候補を返す。回戦数と総卓数はどの候補でも同じ。
  *
  * - 1回戦あたりの最大卓数 C = min(maxTables, floor(N / 4))
- * - 回戦数 R = ceil(必要卓数 / C)（最初の R-1 回戦は C 卓、最終回戦のみ余りの卓数）
- * - 抜け番はプレイヤーを円環とみなしてポインタ位置から連続で選び、選んだ分だけポインタを進める。
- *   窓が重ならず隙間なく周回するので、全員がちょうど targetGames 回打つ。
+ * - 総卓数 T = ceil(N × 対局数 / 4)、回戦数 R = ceil(T / C)
+ * - 均等: 各回戦の卓数の差が1以下（例: 17人4局 → 4-4-3-3-3）
+ * - 前詰め: 最初の R-1 回戦は C 卓、最終回戦のみ余り（例: 17人4局 → 4-4-4-4-1）
+ *
+ * 配分によって重複の最小値が変わる（17人なら均等で0組、前詰めで2組）。
+ * どちらが良いかは人数次第なので、両方で解いて良い方を採用する。均等を先に並べ、同点なら均等を選ぶ
+ * （最終回戦で大勢が待つだけ、という状況を避けられるため）。
+ */
+const candidateLayouts = (n: number, maxTables: number, targetGames: number): number[][] => {
+    const tablesPerFullRound = Math.min(maxTables, Math.floor(n / SEATS_PER_TABLE));
+    if (tablesPerFullRound <= 0) return [];
+
+    const totalTables = Math.ceil((n * targetGames) / SEATS_PER_TABLE);
+    if (totalTables <= 0) return [];
+
+    const roundCount = Math.ceil(totalTables / tablesPerFullRound);
+
+    const base = Math.floor(totalTables / roundCount);
+    const extra = totalTables % roundCount;
+    const balanced = Array.from({ length: roundCount }, (_, r) => base + (r < extra ? 1 : 0));
+
+    const frontLoaded = Array.from({ length: roundCount }, (_, r) =>
+        Math.min(tablesPerFullRound, totalTables - r * tablesPerFullRound)
+    );
+
+    const same = balanced.every((t, r) => t === frontLoaded[r]);
+    return same ? [balanced] : [balanced, frontLoaded];
+};
+
+/**
+ * 卓数の配分 layout に従って、各回戦の参加者（プレイヤーの index）を決める。
+ *
+ * 抜け番はプレイヤーを円環とみなしてポインタ位置から連続で選び、選んだ分だけポインタを進める。
+ * 窓が重ならず隙間なく周回するので、全員がちょうど targetGames 回打つ。
  *
  * 対局回数の検証に失敗した場合（理論上は起きない）は null を返す。
  */
 const assignParticipants = (
     n: number,
-    maxTables: number,
+    layout: number[],
     targetGames: number,
     rnd: () => number
 ): { playing: number[][]; resting: number[][] } | null => {
-    const tablesPerFullRound = Math.min(maxTables, Math.floor(n / SEATS_PER_TABLE));
-    if (tablesPerFullRound <= 0) return null;
-
-    const totalTablesNeeded = Math.ceil((n * targetGames) / SEATS_PER_TABLE);
-    if (totalTablesNeeded <= 0) return null;
-
-    const roundCount = Math.ceil(totalTablesNeeded / tablesPerFullRound);
     const circle = shuffle([...Array(n).keys()], rnd);
     const games = new Array<number>(n).fill(0);
     const playing: number[][] = [];
     const resting: number[][] = [];
 
-    let remainingTables = totalTablesNeeded;
     let pointer = 0;
-    for (let r = 0; r < roundCount; r++) {
-        const tableCount = Math.min(tablesPerFullRound, remainingTables);
-        remainingTables -= tableCount;
+    for (const tableCount of layout) {
         const restCount = n - tableCount * SEATS_PER_TABLE;
 
         const rest: number[] = [];
@@ -386,20 +408,25 @@ export const generateOptimizedMultiRounds = (
     const teamMode = !!options.teamMode;
     const teamOf = players.map(p => (p.team === 'red' ? 0 : p.team === 'white' ? 1 : -1));
 
-    // 1. 抜け番の確定
-    const schedule = assignParticipants(n, maxTables, targetGames, rnd);
-    if (!schedule) return { rounds: [], stats: emptyStats };
-
-    // 2. 卓組みの最適化
     const iterations = options.iterations ?? DEFAULT_ITERATIONS;
     const restarts = options.restarts ?? DEFAULT_RESTARTS;
-    let best: { groups: number[][][]; cost: number } | null = null;
-    for (let k = 0; k < restarts; k++) {
-        const res = solveGroups(n, schedule.playing, teamOf, iterations, teamMode, rnd);
-        if (!best || res.cost < best.cost) best = res;
-        if (best.cost === 0) break;
+
+    // 卓数の配分の候補ごとに 1.抜け番の確定 → 2.卓組みの最適化 を行い、コストが最小のものを採用する
+    let best: { groups: number[][][]; cost: number; resting: number[][] } | null = null;
+    for (const layout of candidateLayouts(n, maxTables, targetGames)) {
+        const schedule = assignParticipants(n, layout, targetGames, rnd);
+        if (!schedule) continue;
+
+        for (let k = 0; k < restarts; k++) {
+            const res = solveGroups(n, schedule.playing, teamOf, iterations, teamMode, rnd);
+            if (!best || res.cost < best.cost) best = { ...res, resting: schedule.resting };
+            if (best.cost === 0) break;
+        }
+        if (best?.cost === 0) break;
     }
-    const groups = best!.groups;
+    if (!best) return { rounds: [], stats: emptyStats };
+    const groups = best.groups;
+    const resting = best.resting;
 
     // 3. 座席の割り当て
     const winds = assignWinds(n, groups);
@@ -418,7 +445,7 @@ export const generateOptimizedMultiRounds = (
                 is_recorded: false,
             };
         }),
-        resting_player_ids: schedule.resting[r].map(i => players[i].id),
+        resting_player_ids: resting[r].map(i => players[i].id),
     }));
 
     return { rounds, stats: computeStats(rounds, players, groups, teamOf, teamMode, targetGames, seed) };

@@ -99,6 +99,22 @@ describe('generateOptimizedMultiRounds', () => {
         expect(stats.lowerBoundNote).toContain('避けられません');
     });
 
+    // --- 卓数の配分 ---
+
+    it('17人・4局: 卓を均等に配って（4-4-3-3-3）、重複を0にする', () => {
+        const { rounds, stats } = generateOptimizedMultiRounds(makePlayers(17), 7, 4, { seed: 1 });
+        expect(rounds.map(r => r.tables.length)).toEqual([4, 4, 3, 3, 3]);
+        expect(stats.repeatPairs).toBe(0);
+    });
+
+    it('卓数の配分を変えても、回戦数と総卓数は変わらない', () => {
+        // 30人・4局・7卓: 総卓数30、回戦数5
+        const { rounds } = generateOptimizedMultiRounds(makePlayers(30), 7, 4, { seed: 1 });
+        expect(rounds).toHaveLength(5);
+        expect(rounds.reduce((sum, r) => sum + r.tables.length, 0)).toBe(30);
+        for (const r of rounds) expect(r.tables.length).toBeLessThanOrEqual(7);
+    });
+
     // --- 紅白戦 ---
 
     it('紅白戦 16人: 全卓が紅2白2になる', () => {
