@@ -1,308 +1,482 @@
 // src/logic/matching.ts
-// 山登り法を用いて最適化された卓組みを生成するアルゴリズム。
+// 麻雀大会の卓組み自動生成（4人打ち・複数回戦）。
+//
+// 方針
+//  1. 抜け番を先に確定する（円環スライディングウィンドウ。全員がちょうど targetGames 回打つ）
+//  2. 「誰と誰が同卓するか」だけを焼きなまし法＋差分計算で最適化する（座席は考えない）
+//  3. 卓組みが決まった後、座席（東南西北）を二部グラフの辺彩色で厳密に割り当てる
+//     → 4回戦なら全員が東南西北をちょうど1回ずつ経験する（König の定理により常に解が存在）
+//
+// 座席の条件をペナルティから外したことで、目的関数は「同卓の重複」（紅白戦では＋チーム構成）だけになり、
+// 2つの条件が邪魔し合って局所解に詰まる問題がなくなった。
 
 import type { Player, Round, Table } from '../types';
 
 // =============================================================================
-// 内部で使うローカルな型定義（このファイルの中だけで使う）
+// 公開型
 // =============================================================================
 
-/** スワップの情報（undoSwapで元に戻すために使う） */
-interface SwapInfo {
-    rIdx: number;   // 対象の回戦インデックス
-    t1: number;     // 入れ替え元の卓インデックス
-    t2: number;     // 入れ替え先の卓インデックス
-    s1: number;     // 入れ替え元の座席インデックス
-    s2: number;     // 入れ替え先の座席インデックス
+export interface MatchingOptions {
+    /** 1回の焼きなましの試行回数 */
+    iterations?: number;
+    /** 焼きなましのやり直し回数 */
+    restarts?: number;
+    /** 乱数シード（同じシード・同じ入力なら同じ卓組みになる）。省略時はランダム */
+    seed?: number;
+    /** 紅白戦: 各卓のチーム構成を紅2白2に近づける */
+    teamMode?: boolean;
 }
 
-/** attemptSwapの戻り値 */
-interface SwapResult {
+export interface MatchingStats {
+    /** 2回以上同卓したペアの数 */
+    repeatPairs: number;
+    /** 同じ2人の最大同卓回数 */
+    maxMeet: number;
+    /** 紅白戦: 紅2白2になっていない卓の数（teamMode でないときは 0） */
+    teamPenalty: number;
+    /** 全員の座席（東南西北）の回数の差が1以下になっているか */
+    seatBalanced: boolean;
+    /** 使った乱数シード（同じ卓組みを再現するときに使う） */
+    seed: number;
+    /** 同卓の重複が人数的に避けられない場合の理由 */
+    lowerBoundNote?: string;
+}
+
+export interface MatchingResult {
     rounds: Round[];
-    swapInfo: SwapInfo | null;
+    stats: MatchingStats;
 }
 
 // =============================================================================
-// メイン関数
-// =============================================================================
-
-/** 1回の山登り試行あたりの最大反復回数 */
-const MAX_ITERATIONS = 8000;
-
-/** ランダムリスタートの回数 */
-const NUM_RESTARTS = 8;
-
-/**
- * 山登り法を用いて最適化された卓組みスケジュールを生成する。
- *
- * スケジューリング（誰がどの回戦に参加/休むか）は createInitialSchedule が
- * 円環スライディングウィンドウ方式で確定し、以降の山登り法では変更しない。
- * 山登り法が最適化するのは、大会全体（全回戦分）の卓・座席割り当てのみ。
- * 異なるランダムな初期状態から複数回実行し、最もペナルティが低い結果を採用する
- * （ランダムリスタート）。
- *
- * @param players             - 参加プレイヤーの配列
- * @param maxTables           - 使用できる最大卓数
- * @param targetGamesPerPerson - 1人あたりの対局数
- * @returns 最適化されたラウンド配列
- */
-export const generateOptimizedMultiRounds = (
-    players: Player[],
-    maxTables: number,
-    targetGamesPerPerson: number | string
-): Round[] => {
-    const targetGames = Number(targetGamesPerPerson) || 1;
-    if (!players || players.length < 4) return [];
-
-    let globalBestRounds: Round[] | null = null;
-    let globalBestPenalty = Infinity;
-
-    for (let restart = 0; restart < NUM_RESTARTS; restart++) {
-        // 1. 初期スケジュールの生成（抜け番ルールだけを厳守。卓・座席はランダム）
-        const initialRounds = createInitialSchedule(players, maxTables, targetGames);
-        if (!initialRounds) continue;
-
-        let currentRounds = initialRounds;
-        let currentPenalty = calculateTotalPenalty(currentRounds, players);
-        let bestRounds: Round[] = JSON.parse(JSON.stringify(currentRounds));
-        let minPenalty = currentPenalty;
-
-        // 2. 山登り法による最適化（大会全体をまとめて最適化）
-        for (let i = 0; i < MAX_ITERATIONS; i++) {
-            const { rounds: nextRounds, swapInfo } = attemptSwap(currentRounds);
-            const nextPenalty = calculateTotalPenalty(nextRounds, players);
-
-            if (nextPenalty <= currentPenalty) {
-                // ペナルティが改善・同等なら採用（同等採用は停滞防止のため）
-                currentPenalty = nextPenalty;
-                currentRounds = nextRounds;
-
-                if (currentPenalty < minPenalty) {
-                    minPenalty = currentPenalty;
-                    bestRounds = JSON.parse(JSON.stringify(currentRounds));
-                }
-            } else {
-                // 改悪なら元に戻す
-                undoSwap(currentRounds, swapInfo);
-            }
-
-            // 理想的な組み合わせが見つかれば終了
-            if (minPenalty === 0) break;
-        }
-
-        if (minPenalty < globalBestPenalty) {
-            globalBestPenalty = minPenalty;
-            globalBestRounds = bestRounds;
-        }
-
-        // 理想的な組み合わせが見つかっていればリスタートを打ち切る
-        if (globalBestPenalty === 0) break;
-    }
-
-    return globalBestRounds ?? [];
-};
-
-// =============================================================================
-// ペナルティ計算
-// =============================================================================
-
-/**
- * 同卓回数に応じたペア被りペナルティ。
- * 0〜1回は0、2回以上は (同卓回数 - 1)^2 × 1000。
- * 2乗にすることで、特定の相手とばかり複数回当たることを重く評価する。
- */
-const pairPenalty = (count: number): number => {
-    if (count <= 1) return 0;
-    return (count - 1) ** 2 * 1000;
-};
-
-/**
- * 座席への着席回数に応じた座席偏りペナルティ。
- * 0〜2回は0、3回以上は (着席回数 - 2)^2 × 100。
- */
-const seatPenalty = (count: number): number => {
-    if (count <= 2) return 0;
-    return (count - 2) ** 2 * 100;
-};
-
-/**
- * スケジュール全体のペナルティを計算する。低いほど良いスケジュール。
- * 大会全体（全回戦を通じた累積）のペア同卓回数・座席着席回数から算出する。
- */
-const calculateTotalPenalty = (rounds: Round[], players: Player[]): number => {
-    // ペアごとの同卓回数（キー: "小さいID-大きいID"）
-    const pairCounts = new Map<string, number>();
-    // プレイヤーごとの座席（東南西北）着席回数
-    const seatCounts = new Map<number, [number, number, number, number]>(
-        players.map(p => [p.id, [0, 0, 0, 0]])
-    );
-
-    rounds.forEach(round => {
-        round.tables.forEach(table => {
-            const ids = table.player_ids;
-            ids.forEach((pid, seatIdx) => {
-                const seats = seatCounts.get(pid);
-                if (seats) seats[seatIdx]++;
-            });
-            for (let i = 0; i < ids.length; i++) {
-                for (let j = i + 1; j < ids.length; j++) {
-                    const key = ids[i] < ids[j] ? `${ids[i]}-${ids[j]}` : `${ids[j]}-${ids[i]}`;
-                    pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
-                }
-            }
-        });
-    });
-
-    let penalty = 0;
-    pairCounts.forEach(count => {
-        penalty += pairPenalty(count);
-    });
-    seatCounts.forEach(seats => {
-        seats.forEach(count => {
-            penalty += seatPenalty(count);
-        });
-    });
-
-    return penalty;
-};
-
-// =============================================================================
-// 初期スケジュール生成
+// 定数
 // =============================================================================
 
 /** 1卓あたりの座席数（東南西北） */
 const SEATS_PER_TABLE = 4;
 
-/**
- * 円環スライディングウィンドウ方式で抜け番・初期卓組みを生成する。
- *
- * - 1回戦あたりの実質的な最大卓数 C = min(maxTables, floor(X / 4))
- * - 必要な回戦数 R = ceil(totalTablesNeeded / C)（最初の R-1 回戦は C 卓、最終回戦のみ余り卓数）
- * - 抜け番はプレイヤーを円環リストとみなし、ポインタ位置から連続して選ぶ。
- *   選んだ人数分だけポインタを進めることで、窓が重ならず・隙間なく円環を周回し、
- *   全プレイヤーが必ず同じ回数だけ休み・ちょうど targetGames 回対局することを保証する。
- *
- * 理論上ありえないはずだが、対局回数の検証に失敗した場合は安全弁として null を返す。
- */
-const createInitialSchedule = (
-    players: Player[],
-    maxTables: number,
-    targetGames: number
-): Round[] | null => {
-    const totalPlayers = players.length;
+const DEFAULT_ITERATIONS = 50000;
+const DEFAULT_RESTARTS = 20;
 
-    // 1回戦あたりの実質的な最大卓数
-    const tablesPerFullRound = Math.min(maxTables, Math.floor(totalPlayers / SEATS_PER_TABLE));
+/** 同卓重複の重み */
+const W_MEET = 1000;
+/** 紅白戦のチーム構成の重み */
+const W_TEAM = 300;
+
+// =============================================================================
+// 乱数（シード付き）
+// =============================================================================
+
+const mulberry32 = (seed: number) => {
+    let a = seed >>> 0;
+    return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+};
+
+const shuffle = <T,>(arr: T[], rnd: () => number): T[] => {
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(rnd() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+};
+
+/** 同卓回数 m のペアのコスト。m(m-1)/2 なので、3回同卓を2回同卓2組より重く罰する */
+const meetCost = (m: number): number => (m * (m - 1)) / 2;
+
+// =============================================================================
+// 1. 抜け番の確定
+// =============================================================================
+
+/**
+ * 各回戦の参加者（プレイヤーの index）を決める。
+ *
+ * - 1回戦あたりの最大卓数 C = min(maxTables, floor(N / 4))
+ * - 回戦数 R = ceil(必要卓数 / C)（最初の R-1 回戦は C 卓、最終回戦のみ余りの卓数）
+ * - 抜け番はプレイヤーを円環とみなしてポインタ位置から連続で選び、選んだ分だけポインタを進める。
+ *   窓が重ならず隙間なく周回するので、全員がちょうど targetGames 回打つ。
+ *
+ * 対局回数の検証に失敗した場合（理論上は起きない）は null を返す。
+ */
+const assignParticipants = (
+    n: number,
+    maxTables: number,
+    targetGames: number,
+    rnd: () => number
+): { playing: number[][]; resting: number[][] } | null => {
+    const tablesPerFullRound = Math.min(maxTables, Math.floor(n / SEATS_PER_TABLE));
     if (tablesPerFullRound <= 0) return null;
 
-    // 全員が targetGames 回対局するのに必要な卓数の総数
-    const totalTablesNeeded = Math.ceil((totalPlayers * targetGames) / SEATS_PER_TABLE);
+    const totalTablesNeeded = Math.ceil((n * targetGames) / SEATS_PER_TABLE);
     if (totalTablesNeeded <= 0) return null;
 
-    // 必要な回戦数
     const roundCount = Math.ceil(totalTablesNeeded / tablesPerFullRound);
+    const circle = shuffle([...Array(n).keys()], rnd);
+    const games = new Array<number>(n).fill(0);
+    const playing: number[][] = [];
+    const resting: number[][] = [];
 
-    // 各回戦の卓数（最初の roundCount-1 回戦は tablesPerFullRound 卓、最終回戦のみ余り）
-    const tableCountsPerRound: number[] = [];
     let remainingTables = totalTablesNeeded;
+    let pointer = 0;
     for (let r = 0; r < roundCount; r++) {
-        const take = Math.min(tablesPerFullRound, remainingTables);
-        tableCountsPerRound.push(take);
-        remainingTables -= take;
+        const tableCount = Math.min(tablesPerFullRound, remainingTables);
+        remainingTables -= tableCount;
+        const restCount = n - tableCount * SEATS_PER_TABLE;
+
+        const rest: number[] = [];
+        for (let i = 0; i < restCount; i++) rest.push(circle[(pointer + i) % n]);
+        pointer = (pointer + restCount) % n;
+
+        const restSet = new Set(rest);
+        const play = [...Array(n).keys()].filter(i => !restSet.has(i));
+        play.forEach(i => games[i]++);
+        playing.push(play);
+        resting.push(rest);
     }
 
-    // プレイヤーを円環リストとして扱う（初期順序はランダム）
-    const circle = [...players].sort(() => Math.random() - 0.5);
-    let pointer = 0;
+    if (!games.every(g => g === targetGames)) return null;
+    return { playing, resting };
+};
 
-    const gamesPlayedCount = new Map<number, number>(players.map(p => [p.id, 0]));
+// =============================================================================
+// 2. 卓組みの最適化（焼きなまし法＋差分計算）
+// =============================================================================
 
-    // 各回戦の抜け番・参加者を円環スライディングウィンドウで決定し、卓を構成する
-    const rounds: Round[] = tableCountsPerRound.map((tableCount, rIdx) => {
-        const restCount = totalPlayers - tableCount * SEATS_PER_TABLE;
+/**
+ * 「誰と誰が同卓するか」だけを最適化する。座席は考えない。
+ * 同一回戦の別の卓にいる2人を入れ替える操作で探索し、コストの変化は
+ * 入れ替えた2人に関係するペアだけを見る差分計算で求める（1回あたり定数時間）。
+ */
+const solveGroups = (
+    n: number,
+    playing: number[][],
+    teamOf: number[],
+    iterations: number,
+    teamMode: boolean,
+    rnd: () => number
+): { groups: number[][][]; cost: number } => {
+    const meet = new Int32Array(n * n);
+    const groups: number[][][] = playing.map(ps => {
+        const s = shuffle([...ps], rnd);
+        const g: number[][] = [];
+        for (let i = 0; i < s.length; i += SEATS_PER_TABLE) g.push(s.slice(i, i + SEATS_PER_TABLE));
+        return g;
+    });
 
-        const restingIds: number[] = [];
-        for (let i = 0; i < restCount; i++) {
-            restingIds.push(circle[(pointer + i) % totalPlayers].id);
+    for (const g of groups)
+        for (const t of g)
+            for (let a = 0; a < 4; a++)
+                for (let b = a + 1; b < 4; b++) {
+                    meet[t[a] * n + t[b]]++;
+                    meet[t[b] * n + t[a]]++;
+                }
+
+    /** 紅2白2からのズレ（チーム未設定のプレイヤーは数えない） */
+    const teamCost = (t: number[]): number => {
+        if (!teamMode) return 0;
+        let red = 0, white = 0;
+        for (const p of t) {
+            if (teamOf[p] === 0) red++;
+            else if (teamOf[p] === 1) white++;
         }
-        pointer = (pointer + restCount) % totalPlayers;
+        return Math.abs(red - 2) + Math.abs(white - 2);
+    };
 
-        const restingSet = new Set(restingIds);
-        const roundMembers = players
-            .filter(p => !restingSet.has(p.id))
-            .sort(() => Math.random() - 0.5);
+    let cost = 0;
+    for (let i = 0; i < n; i++)
+        for (let j = i + 1; j < n; j++) cost += W_MEET * meetCost(meet[i * n + j]);
+    for (const g of groups) for (const t of g) cost += W_TEAM * teamCost(t);
 
-        roundMembers.forEach(p => {
-            gamesPlayedCount.set(p.id, (gamesPlayedCount.get(p.id) ?? 0) + 1);
-        });
+    /** 卓Aの ia 番目と卓Bの ib 番目を入れ替えたときのコスト変化 */
+    const delta = (A: number[], ia: number, B: number[], ib: number): number => {
+        const a = A[ia], b = B[ib];
+        let d = 0;
+        for (let k = 0; k < 4; k++) {
+            if (k !== ia) {
+                const x = A[k];
+                d -= meet[a * n + x] - 1; // a が A から抜ける: C(m)→C(m-1) で -(m-1)
+                d += meet[b * n + x];     // b が A に入る:   C(m)→C(m+1) で +m
+            }
+            if (k !== ib) {
+                const y = B[k];
+                d -= meet[b * n + y] - 1;
+                d += meet[a * n + y];
+            }
+        }
+        d *= W_MEET;
+        if (teamMode) {
+            const before = teamCost(A) + teamCost(B);
+            A[ia] = b; B[ib] = a;
+            const after = teamCost(A) + teamCost(B);
+            A[ia] = a; B[ib] = b;
+            d += W_TEAM * (after - before);
+        }
+        return d;
+    };
 
-        const tables: Table[] = [];
-        for (let t = 0; t < tableCount; t++) {
-            const members = roundMembers.slice(t * 4, t * 4 + 4);
-            tables.push({
+    const applySwap = (A: number[], ia: number, B: number[], ib: number) => {
+        const a = A[ia], b = B[ib];
+        for (let k = 0; k < 4; k++) {
+            if (k !== ia) {
+                const x = A[k];
+                meet[a * n + x]--; meet[x * n + a]--;
+                meet[b * n + x]++; meet[x * n + b]++;
+            }
+            if (k !== ib) {
+                const y = B[k];
+                meet[b * n + y]--; meet[y * n + b]--;
+                meet[a * n + y]++; meet[y * n + a]++;
+            }
+        }
+        A[ia] = b; B[ib] = a;
+    };
+
+    const snapshot = () => groups.map(g => g.map(t => [...t]));
+    let best = cost;
+    let bestGroups = snapshot();
+
+    // 2卓以上ある回戦がなければ入れ替えようがない
+    const swappableRounds = groups.map((g, r) => (g.length >= 2 ? r : -1)).filter(r => r >= 0);
+    if (swappableRounds.length === 0) return { groups: bestGroups, cost: best };
+
+    const T0 = W_MEET * 2;
+    const T1 = W_MEET * 0.02;
+
+    for (let it = 0; it < iterations && best > 0; it++) {
+        const r = swappableRounds[Math.floor(rnd() * swappableRounds.length)];
+        const g = groups[r];
+        const ta = Math.floor(rnd() * g.length);
+        let tb = Math.floor(rnd() * (g.length - 1));
+        if (tb >= ta) tb++;
+        const ia = Math.floor(rnd() * 4);
+        const ib = Math.floor(rnd() * 4);
+
+        const d = delta(g[ta], ia, g[tb], ib);
+        const temp = T0 * Math.pow(T1 / T0, it / iterations);
+        if (d <= 0 || rnd() < Math.exp(-d / temp)) {
+            applySwap(g[ta], ia, g[tb], ib);
+            cost += d;
+            if (cost < best) {
+                best = cost;
+                bestGroups = snapshot();
+            }
+        }
+    }
+    return { groups: bestGroups, cost: best };
+};
+
+// =============================================================================
+// 3. 座席割り当て（二部グラフの辺彩色）
+// =============================================================================
+
+/**
+ * 頂点: プレイヤー と 卓(回戦×卓)。辺: 「そのプレイヤーがその卓に座る」。色 = 風（0:東 1:南 2:西 3:北）。
+ * 卓の中で風が重ならず、プレイヤーの中でも風が重ならないように4色で塗る。
+ *
+ * 5局以上打つ人は次数が4を超えるので、プレイヤーを「4局ずつの塊」に分けた頂点にする。
+ * すると各頂点の次数は4以下になり、König の定理により必ず4色で塗れる。
+ * 塊の中では風が重ならないので、全体でも各風の回数の差は1以下になる。
+ *
+ * 辺を1本ずつ足し、色がぶつかったら交互パス（Kempe chain）を反転して空ける。探索はいらない。
+ *
+ * @returns winds[r][t][k] = groups[r][t][k] の風
+ */
+const assignWinds = (n: number, groups: number[][][]): number[][][] => {
+    // プレイヤー p の何局目かを数えて、塊の頂点番号を決める
+    const gameIdx = new Array<number>(n).fill(0);
+    const chunkVertex = new Map<string, number>();
+    let V = 0;
+    const playerVertex = (p: number): number => {
+        const key = `${p}:${Math.floor(gameIdx[p]++ / SEATS_PER_TABLE)}`;
+        let v = chunkVertex.get(key);
+        if (v === undefined) {
+            v = V++;
+            chunkVertex.set(key, v);
+        }
+        return v;
+    };
+
+    // 先にプレイヤー側の頂点番号を確定させる（回戦順に数える）
+    const edgePlayerVertex: number[][][] = groups.map(g => g.map(t => t.map(p => playerVertex(p))));
+    const tableBase = V;
+    let tableCount = 0;
+    groups.forEach(g => (tableCount += g.length));
+    const totalV = tableBase + tableCount;
+
+    // at[v][c] = 色 c の辺でつながる相手頂点（なければ -1）
+    const at: number[][] = Array.from({ length: totalV }, () => [-1, -1, -1, -1]);
+    const free = (v: number): number => at[v].findIndex(x => x < 0);
+
+    let tv = tableBase;
+    groups.forEach((g, r) =>
+        g.forEach((table, t) => {
+            table.forEach((_, k) => {
+                const u = edgePlayerVertex[r][t][k];
+                const a = free(u);
+                const b = free(tv);
+                if (at[tv][a] >= 0) {
+                    // 卓側で色 a が使用中 → 卓から始まる a/b 交互パスの色を入れ替えて a を空ける。
+                    // 二部グラフなのでこのパスが u に届くことはなく、u 側の a は空いたまま。
+                    const path: number[] = [tv];
+                    let cur = tv;
+                    let c = a;
+                    while (at[cur][c] >= 0) {
+                        cur = at[cur][c];
+                        path.push(cur);
+                        c = c === a ? b : a;
+                    }
+                    const edges: [number, number, number][] = [];
+                    let col = a;
+                    for (let i = 0; i + 1 < path.length; i++) {
+                        edges.push([path[i], path[i + 1], col]);
+                        col = col === a ? b : a;
+                    }
+                    for (const [x, y, cc] of edges) { at[x][cc] = -1; at[y][cc] = -1; }
+                    for (const [x, y, cc] of edges) {
+                        const nc = cc === a ? b : a;
+                        at[x][nc] = y; at[y][nc] = x;
+                    }
+                }
+                at[u][a] = tv;
+                at[tv][a] = u;
+            });
+            tv++;
+        })
+    );
+
+    tv = tableBase;
+    return groups.map((g, r) =>
+        g.map((table, t) => {
+            const v = tv++;
+            return table.map((_, k) => at[v].indexOf(edgePlayerVertex[r][t][k]));
+        })
+    );
+};
+
+// =============================================================================
+// メイン関数
+// =============================================================================
+
+/**
+ * 最適化された卓組みスケジュールを生成する。
+ *
+ * @param players              - 参加プレイヤーの配列
+ * @param maxTables            - 使用できる最大卓数
+ * @param targetGamesPerPerson - 1人あたりの対局数
+ * @param options              - 焼きなましの設定・乱数シード・紅白戦モード
+ * @returns 卓組み（player_ids[0] が東家）と統計情報。生成できない場合 rounds は空配列
+ */
+export const generateOptimizedMultiRounds = (
+    players: Player[],
+    maxTables: number,
+    targetGamesPerPerson: number | string,
+    options: MatchingOptions = {}
+): MatchingResult => {
+    const seed = options.seed ?? Math.floor(Math.random() * 0x7fffffff);
+    const emptyStats: MatchingStats = { repeatPairs: 0, maxMeet: 0, teamPenalty: 0, seatBalanced: true, seed };
+    const targetGames = Number(targetGamesPerPerson) || 1;
+    const n = players?.length ?? 0;
+    if (n < SEATS_PER_TABLE) return { rounds: [], stats: emptyStats };
+
+    const rnd = mulberry32(seed);
+    const teamMode = !!options.teamMode;
+    const teamOf = players.map(p => (p.team === 'red' ? 0 : p.team === 'white' ? 1 : -1));
+
+    // 1. 抜け番の確定
+    const schedule = assignParticipants(n, maxTables, targetGames, rnd);
+    if (!schedule) return { rounds: [], stats: emptyStats };
+
+    // 2. 卓組みの最適化
+    const iterations = options.iterations ?? DEFAULT_ITERATIONS;
+    const restarts = options.restarts ?? DEFAULT_RESTARTS;
+    let best: { groups: number[][][]; cost: number } | null = null;
+    for (let k = 0; k < restarts; k++) {
+        const res = solveGroups(n, schedule.playing, teamOf, iterations, teamMode, rnd);
+        if (!best || res.cost < best.cost) best = res;
+        if (best.cost === 0) break;
+    }
+    const groups = best!.groups;
+
+    // 3. 座席の割り当て
+    const winds = assignWinds(n, groups);
+
+    // 結果の組み立て
+    const rounds: Round[] = groups.map((g, r) => ({
+        round_number: r + 1,
+        tables: g.map((table, t): Table => {
+            const ids = new Array<number>(SEATS_PER_TABLE);
+            table.forEach((p, k) => { ids[winds[r][t][k]] = players[p].id; });
+            return {
                 table_id: t + 1,
-                player_ids: members.map(m => m.id),
+                player_ids: ids,
                 scores: [0, 0, 0, 0],
                 points: [0, 0, 0, 0],
                 is_recorded: false,
-            });
+            };
+        }),
+        resting_player_ids: schedule.resting[r].map(i => players[i].id),
+    }));
+
+    return { rounds, stats: computeStats(rounds, players, groups, teamOf, teamMode, targetGames, seed) };
+};
+
+// =============================================================================
+// 統計
+// =============================================================================
+
+const computeStats = (
+    rounds: Round[],
+    players: Player[],
+    groups: number[][][],
+    teamOf: number[],
+    teamMode: boolean,
+    targetGames: number,
+    seed: number
+): MatchingStats => {
+    const n = players.length;
+    const meet = new Map<string, number>();
+    const seatCounts = new Map<number, number[]>(players.map(p => [p.id, [0, 0, 0, 0]]));
+
+    for (const rd of rounds)
+        for (const tb of rd.tables) {
+            tb.player_ids.forEach((id, w) => { seatCounts.get(id)![w]++; });
+            for (let a = 0; a < 4; a++)
+                for (let b = a + 1; b < 4; b++) {
+                    const x = tb.player_ids[a], y = tb.player_ids[b];
+                    const key = x < y ? `${x}-${y}` : `${y}-${x}`;
+                    meet.set(key, (meet.get(key) ?? 0) + 1);
+                }
         }
 
-        return {
-            round_number: rIdx + 1,
-            tables,
-            resting_player_ids: restingIds,
-        };
-    });
+    const counts = [...meet.values()];
+    const seatBalanced = [...seatCounts.values()].every(c => Math.max(...c) - Math.min(...c) <= 1);
 
-    // 安全弁：全プレイヤーがちょうど targetGames 回対局しているか検証
-    if (!players.every(p => gamesPlayedCount.get(p.id) === targetGames)) return null;
+    let teamPenalty = 0;
+    if (teamMode)
+        for (const g of groups)
+            for (const t of g) {
+                const red = t.filter(p => teamOf[p] === 0).length;
+                const white = t.filter(p => teamOf[p] === 1).length;
+                if (red !== 2 || white !== 2) teamPenalty++;
+            }
 
-    return rounds;
-};
+    // 1人あたり 3×対局数 人と当たる。それが自分以外の人数を超えると重複は避けられない
+    const opponentsNeeded = 3 * targetGames;
+    const lowerBoundNote =
+        opponentsNeeded > n - 1
+            ? `${n}人で${targetGames}局打つと、1人あたり延べ${opponentsNeeded}人と当たります。自分以外の参加者は${n - 1}人しかいないため、同卓の重複は避けられません。`
+            : undefined;
 
-// =============================================================================
-// スワップ操作
-// =============================================================================
-
-/**
- * 同一回戦内でランダムに2人のプレイヤーを入れ替える。
- * 元に戻せるよう swapInfo を返す。
- */
-const attemptSwap = (rounds: Round[]): SwapResult => {
-    const rIdx = Math.floor(Math.random() * rounds.length);
-    const tables = rounds[rIdx].tables;
-
-    if (tables.length < 1) return { rounds, swapInfo: null };
-
-    let t1 = 0, t2 = 0, s1 = 0, s2 = 0;
-    do {
-        t1 = Math.floor(Math.random() * tables.length);
-        t2 = Math.floor(Math.random() * tables.length);
-        s1 = Math.floor(Math.random() * 4);
-        s2 = Math.floor(Math.random() * 4);
-    } while (t1 === t2 && s1 === s2);
-
-    // 入れ替え実行
-    const pid1 = tables[t1].player_ids[s1];
-    const pid2 = tables[t2].player_ids[s2];
-    tables[t1].player_ids[s1] = pid2;
-    tables[t2].player_ids[s2] = pid1;
-
-    return { rounds, swapInfo: { rIdx, t1, t2, s1, s2 } };
-};
-
-/**
- * attemptSwap で行った入れ替えを元に戻す。
- */
-const undoSwap = (rounds: Round[], swapInfo: SwapInfo | null): void => {
-    if (!swapInfo) return;
-    const { rIdx, t1, t2, s1, s2 } = swapInfo;
-    const tables = rounds[rIdx].tables;
-
-    // 再度入れ替えることで元に戻る
-    const pid1 = tables[t1].player_ids[s1];
-    const pid2 = tables[t2].player_ids[s2];
-    tables[t1].player_ids[s1] = pid2;
-    tables[t2].player_ids[s2] = pid1;
+    return {
+        repeatPairs: counts.filter(m => m >= 2).length,
+        maxMeet: counts.length ? Math.max(...counts) : 0,
+        teamPenalty,
+        seatBalanced,
+        seed,
+        lowerBoundNote,
+    };
 };

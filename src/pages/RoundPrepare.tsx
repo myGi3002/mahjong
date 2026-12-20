@@ -74,6 +74,8 @@ const RoundPrepare = () => {
     const [activeRoundIdx, setActiveRoundIdx] = useState(0);
     const [selectedPlayerId, setSelectedPlayerId] = useState<number | null>(null);
     const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+    /** 人数的に同卓の重複が避けられない場合の理由（アルゴリズムが返す） */
+    const [matchingNote, setMatchingNote] = useState<string | undefined>(undefined);
 
     /** 編集操作（再構成・開始）を実行する前にPINロックを確認する */
     const guard = (action: () => void) => {
@@ -94,8 +96,14 @@ const RoundPrepare = () => {
     const seededRef = useRef(false);
 
     const runRandomFill = (tData: Tournament, targetGames: number) => {
-        const result = generateOptimizedMultiRounds(tData.players, tData.tournament_info.max_tables, targetGames);
-        setDraftRounds(mapAlgorithmResultToDraft(result, tData.tournament_info.max_tables));
+        const { rounds, stats } = generateOptimizedMultiRounds(
+            tData.players,
+            tData.tournament_info.max_tables,
+            targetGames,
+            { teamMode: tData.tournament_info.mode === 'kouhaku' }
+        );
+        setDraftRounds(mapAlgorithmResultToDraft(rounds, tData.tournament_info.max_tables));
+        setMatchingNote(stats.lowerBoundNote);
         setSelectedPlayerId(null);
     };
 
@@ -239,7 +247,9 @@ const RoundPrepare = () => {
                     <AlertCard
                         title="⚠️ 組み合わせの重複"
                         messages={validationWarnings}
-                        footer="※人数や対局数の条件により、回避できない場合があります。気になる場合は「ランダムに卓組みを決める」を押して、より良い組み合わせを探してください。"
+                        footer={matchingNote
+                            ? `※${matchingNote}`
+                            : '※人数や対局数の条件により、回避できない場合があります。気になる場合は「ランダムに卓組みを決める」を押して、より良い組み合わせを探してください。'}
                     />
                     <button
                         className="btn-outline"
